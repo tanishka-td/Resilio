@@ -29,7 +29,7 @@
     <a href="#overview">Overview</a><a href="#data">Signals</a><a href="#forecast">Forecast</a><a href="#simulation">Explore</a><a href="#method">Method</a>
   </nav>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section id="overview" class="hero section-anchor">
       <div class="hero-grid">
         <div class="page-architecture" aria-hidden="true"><img src="assets/supply-system-page.svg?v=13" alt=""></div>
@@ -119,7 +119,12 @@
         <div id="forecast-chart" class="chart-slot forecast-chart" role="img" aria-label="Recorded sales and future demand forecast"><div class="chart-loading">Forecast chart appears here when the demo loads.</div></div>
         <div class="panel-foot"><span>Forecast target: recorded sales as a demand proxy</span><span id="forecast-through">—</span></div>
       </article>
-      <div class="evaluation-row reveal"><div class="evaluation-title"><span class="panel-index">MODEL CHECK / DEMO EVALUATION</span><h3>Compared with a simple<br>seven-day average.</h3><p>Lower MAE means smaller average error in the demo evaluation.</p></div><div class="evaluation-metric"><span>TOMORROW / MAE</span><strong>4.13 <small>Ridge</small></strong><div class="metric-compare">vs <b>4.50</b> baseline</div><div class="metric-line"><i style="width:83%"></i></div></div><div class="evaluation-metric"><span>14-DAY TOTAL / MAE</span><strong>16.27 <small>Ridge</small></strong><div class="metric-compare">vs <b>32.73</b> baseline</div><div class="metric-line"><i style="width:50%"></i></div></div><div class="evaluation-note"><span class="asterisk">*</span><p>Illustrative demo results only. They are not a promise of accuracy in live operations.</p></div></div>
+      <div class="evaluation-row reveal">
+        <div class="evaluation-title"><span class="panel-index">MODEL CHECK / DEMO EVALUATION</span><h3>Compared with a simple<br>seven-day average.</h3><p>Lower MAE means smaller average error in the demo evaluation.</p></div>
+        <div class="evaluation-metric"><span>TOMORROW / MAE</span><strong id="eval-tomorrow">4.13 <small>Ridge</small></strong><div class="metric-compare">vs <b id="eval-tomorrow-base">4.50</b> baseline</div><div class="metric-line"><i id="eval-tomorrow-bar" style="width:83%"></i></div></div>
+        <div class="evaluation-metric"><span>14-DAY TOTAL / MAE</span><strong id="eval-horizon">16.27 <small>Ridge</small></strong><div class="metric-compare">vs <b id="eval-horizon-base">32.73</b> baseline</div><div class="metric-line"><i id="eval-horizon-bar" style="width:50%"></i></div></div>
+        <div class="evaluation-note"><span class="asterisk">*</span><p>Illustrative demo results only. They are not a promise of accuracy in live operations.</p></div>
+      </div>
     </section>
 
     <section id="simulation" class="content-section section-anchor simulation-section">
@@ -130,27 +135,76 @@
       <div class="sim-layout">
         <form id="simulation-form" class="sim-controls reveal">
           <div class="sim-form-head"><span class="panel-index">SCENARIO BUILDER / 01</span><span class="assumption-tag">YOUR ASSUMPTIONS</span></div>
+          
+          <div class="preset-strip" aria-label="Quick scenario presets">
+            <span class="field-label">LOAD SCENARIO PRESET</span>
+            <div class="preset-buttons">
+              <button type="button" class="preset-btn" data-preset="port_congestion" title="5-day shipping delay; response expedites 3 days"><b>PORT DELAY</b><small>+5d delay</small></button>
+              <button type="button" class="preset-btn" data-preset="demand_surge" title="50% demand shock; response adds 25 stock and expedites 2 days"><b>DEMAND SURGE</b><small>+50% demand</small></button>
+              <button type="button" class="preset-btn" data-preset="cargo_loss" title="35% shipment loss with 3-day delay; response prepares stock"><b>CARGO LOSS</b><small>35% lost</small></button>
+            </div>
+          </div>
+          
+          <div class="form-divider"></div>
+
           <label class="field-label">ITEM & LOCATION</label>
           <div class="pair-controls sim-pair"><label><span>SKU</span><select id="sim-sku" class="sku-select" aria-label="Simulation SKU"></select></label><label><span>WAREHOUSE</span><select id="sim-warehouse" class="warehouse-select" aria-label="Simulation warehouse"></select></label></div>
           <div class="form-divider"></div>
-          <label class="field-label">STARTING POSITION</label>
-          <div class="input-grid"><label class="input-field"><span>Starting stock <small>units / required</small></span><input name="opening_stock" type="number" min="0" step="any" required placeholder="Enter stock"></label><label class="input-field"><span>Planned order <small>units / required</small></span><input name="order_units" type="number" min="0" step="any" required placeholder="Enter order size"></label></div>
-          <p class="field-hint">These values are not taken from the unreliable historical inventory fields.</p>
+          
+          <div class="starting-head">
+            <label class="field-label">STARTING POSITION</label>
+            <button type="button" id="btn-suggest-stock" class="suggest-btn" title="Calculate realistic starting stock and planned order based on recent daily sales"><span>USE SUGGESTED VALUES</span><b>⚡</b></button>
+          </div>
+          <div class="input-grid"><label class="input-field"><span>Starting stock <small>units / required</small></span><input name="opening_stock" id="field-opening-stock" type="number" min="0" step="any" required placeholder="Enter stock"></label><label class="input-field"><span>Planned order <small>units / required</small></span><input name="order_units" id="field-order-units" type="number" min="0" step="any" required placeholder="Enter order size"></label></div>
+          <p class="field-hint" id="suggested-hint">Enter your stock values or click suggested values based on recent sales velocity.</p>
           <div class="form-divider"></div>
+          
           <label class="field-label">DISRUPTION / EDITABLE WHAT-IF</label>
-          <label class="range-field"><span>Demand change <b id="demand-display">1.00×</b></span><input name="demand_multiplier" type="range" min="0.5" max="2" step="0.05" value="1"><small>0.5× to 2× the model forecast</small></label>
-          <div class="input-grid"><label class="input-field"><span>Extra delivery delay <small>days</small></span><input name="delay_days" type="number" min="0" max="46" step="1" value="0"></label><label class="input-field"><span>Shipment lost <small>percent</small></span><input name="shipment_loss_percent" type="number" min="0" max="100" step="5" value="0"></label></div>
+          <label class="range-field"><span>Demand change <b id="demand-display">1.00×</b></span><input name="demand_multiplier" id="field-demand-multiplier" type="range" min="0.5" max="2" step="0.05" value="1"><small>0.5× to 2× the model forecast</small></label>
+          <div class="input-grid"><label class="input-field"><span>Extra delivery delay <small>days</small></span><input name="delay_days" id="field-delay-days" type="number" min="0" max="46" step="1" value="0"></label><label class="input-field"><span>Shipment lost <small>percent</small></span><input name="shipment_loss_percent" id="field-loss-percent" type="number" min="0" max="100" step="5" value="0"></label></div>
           <div class="form-divider"></div>
+          
           <label class="field-label">POSSIBLE RESPONSE</label>
-          <div class="input-grid"><label class="input-field"><span>Extra prepared stock <small>units</small></span><input name="extra_stock_units" type="number" min="0" step="any" value="0"></label><label class="input-field"><span>Expedite delivery <small>days sooner</small></span><input name="expedite_days" type="number" min="0" step="1" value="0"></label></div>
-          <p class="field-hint">After you enter stock and order size, the comparison refreshes as you adjust these assumptions.</p>
-          <p class="field-hint">Results compare stock and unmet demand; cost assumptions are not included.</p>
+          <div class="input-grid"><label class="input-field"><span>Extra prepared stock <small>units</small></span><input name="extra_stock_units" id="field-extra-stock" type="number" min="0" step="any" value="0"></label><label class="input-field"><span>Expedite delivery <small>days sooner</small></span><input name="expedite_days" id="field-expedite-days" type="number" min="0" step="1" value="0"></label></div>
+          
+          <label class="checkbox-field">
+            <input type="checkbox" name="allow_backorders" id="field-allow-backorders">
+            <span>Allow backorders <small>(unmet demand carries over to next day rather than lost)</small></span>
+          </label>
+          
+          <p class="field-hint">The comparison updates automatically as you adjust assumptions.</p>
           <button class="submit-scenario" type="submit"><span>RECALCULATE NOW</span><b>↗</b></button>
           <p id="sim-message" class="form-message" role="status">Loading the demo model…</p>
         </form>
         <div class="sim-results reveal">
           <div class="result-heading"><div><span class="panel-index">SCENARIO OUTPUT / 02</span><h3>Three paths.<br><span>One clear comparison.</span></h3></div><span class="result-state" id="scenario-state">AWAITING INPUT</span></div>
-          <div class="scenario-chart-card"><div class="panel-head"><div><span class="chart-unit">PROJECTED ENDING STOCK / UNITS</span></div><span class="scenario-horizon" id="scenario-horizon">— DAYS</span></div><div id="simulation-chart" class="chart-slot sim-chart" role="img" aria-label="Projected stock under normal, disrupted, and response scenarios"><div class="chart-loading">Enter the required assumptions to compare outcomes.</div></div><div class="legend-row scenario-legend"><span class="legend-item"><i class="legend-grey"></i>Normal</span><span class="legend-item"><i class="legend-orange"></i>Disruption</span><span class="legend-item"><i class="legend-green"></i>With response</span></div></div>
+          <div class="scenario-chart-card">
+            <div class="panel-head"><div><span class="chart-unit">PROJECTED ENDING STOCK / UNITS</span></div><span class="scenario-horizon" id="scenario-horizon">— DAYS</span></div>
+            <div id="simulation-chart" class="chart-slot sim-chart" role="img" aria-label="Projected stock under normal, disrupted, and response scenarios"><div class="chart-loading">Enter starting stock and planned order to compare outcomes.</div></div>
+            <div class="legend-row scenario-legend"><span class="legend-item"><i class="legend-grey"></i>Normal</span><span class="legend-item"><i class="legend-orange"></i>Disruption</span><span class="legend-item"><i class="legend-green"></i>With response</span></div>
+            <div class="scenario-actions">
+              <button type="button" id="btn-export-scenario" class="scenario-action-btn" title="Export this simulation comparison as JSON"><span>EXPORT SCENARIO DATA</span><b>↓</b></button>
+              <button type="button" id="btn-toggle-ledger" class="scenario-action-btn" aria-expanded="false" aria-controls="scenario-ledger"><span>SHOW DAILY LEDGER</span><b id="ledger-toggle-icon">+</b></button>
+            </div>
+            <div id="scenario-ledger" class="scenario-ledger" hidden>
+              <div class="ledger-table-wrap">
+                <table class="ledger-table">
+                  <thead>
+                    <tr>
+                      <th>Day</th>
+                      <th>Date</th>
+                      <th>Demand</th>
+                      <th>Normal</th>
+                      <th>Disruption</th>
+                      <th>Response</th>
+                      <th>Unmet (Disrupt)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
           <div id="scenario-insight" class="scenario-insight" role="status" aria-live="polite">Enter starting stock and order size to see how your choices affect the outcome.</div>
           <div id="scenario-metrics" class="scenario-metrics"><div class="metric-empty"><span>01</span><p>Shortage days</p><strong>—</strong></div><div class="metric-empty"><span>02</span><p>Unmet demand</p><strong>—</strong></div><div class="metric-empty"><span>03</span><p>Ending stock</p><strong>—</strong></div></div>
           <p class="result-footnote">Scenario settings are chosen by you. The lines are model outputs under those assumptions, not alerts or real-world predictions.</p>
@@ -165,5 +219,6 @@
   </main>
 
   <footer class="site-footer"><a class="brand footer-brand" href="#overview"><span class="brand-mark">R</span><span>RESILIO<span class="brand-dot">.</span></span></a><span>SUPPLY / SIGNAL / RESPONSE</span><span>DEMO MODE · SCENARIOS ARE NOT PREDICTIONS</span><span>© RESILIO / 2026</span></footer>
+  <div id="chart-tooltip" class="chart-floating-tooltip" hidden aria-hidden="true"></div>
 </body>
 </html>

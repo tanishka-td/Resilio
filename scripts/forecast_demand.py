@@ -26,6 +26,8 @@ TRAIN_END_DATE = "2024-10-31"
 
 def compute_cyclical_calendar(dates: pd.Series) -> pd.DataFrame:
     """Compute continuous cyclical sine/cosine encodings for calendar day-of-year and day-of-week."""
+    if not pd.api.types.is_datetime64_any_dtype(dates):
+        dates = pd.to_datetime(dates, errors="coerce")
     doy = dates.dt.dayofyear
     dow = dates.dt.dayofweek
     return pd.DataFrame(
@@ -41,9 +43,13 @@ def compute_cyclical_calendar(dates: pd.Series) -> pd.DataFrame:
 
 def build_training_matrix(
     df: pd.DataFrame, encoder: OneHotEncoder, train_end_date: str = TRAIN_END_DATE
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Build features using rows on or before the requested training end date."""
-    train_df = df[df["Date"] <= train_end_date].copy()
+    train_df = df.copy()
+    if not pd.api.types.is_datetime64_any_dtype(train_df["Date"]):
+        train_df["Date"] = pd.to_datetime(train_df["Date"], errors="coerce")
+    train_end_dt = pd.to_datetime(train_end_date)
+    train_df = train_df[train_df["Date"] <= train_end_dt].copy()
     entity_ohe = encoder.transform(train_df[["SKU_ID", "Warehouse_ID"]])
     cal_df = compute_cyclical_calendar(train_df["Date"])
     cal_features = cal_df.to_numpy()

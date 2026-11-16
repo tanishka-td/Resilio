@@ -1,12 +1,13 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
-const colors = { orange: '#ff4e2d', cream: '#9c9d95', grey: '#8a8e87', green: '#b7d98d', dark: false };
+const colors = { orange: '#ff4e2d', cream: '#9c9d95', grey: '#8a8e87', green: '#7ba652', dark: false };
 
 let catalog = [];
 let selectedSku = '';
 let selectedWarehouse = '';
 let scenarioTimer = null;
 let scenarioRevision = 0;
+let lastScenarioResult = null;
 
 function text(selector, value) {
   const node = $(selector);
@@ -22,6 +23,57 @@ function setApiState(online, label) {
   if (!status) return;
   status.textContent = label;
   status.parentElement.classList.toggle('is-offline', !online);
+}
+
+function escapeXml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
+}
+
+function chartTick(value) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(5).replace('-', '/');
+  return value;
+}
+
+/* Floating interactive tooltip */
+function showTooltip(html, clientX, clientY) {
+  const tip = $('#chart-tooltip');
+  if (!tip || !html) return;
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const rect = tip.getBoundingClientRect();
+  const pad = 12;
+  let left = clientX;
+  let top = clientY - 14;
+  if (left - rect.width / 2 < pad) left = pad + rect.width / 2;
+  if (left + rect.width / 2 > window.innerWidth - pad) left = window.innerWidth - pad - rect.width / 2;
+  if (top - rect.height < pad) top = clientY + 28;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideTooltip() {
+  const tip = $('#chart-tooltip');
+  if (tip) tip.hidden = true;
+}
+
+function setupTooltips() {
+  document.addEventListener('mouseover', (e) => {
+    const target = e.target.closest('[data-tooltip]');
+    if (target) showTooltip(target.getAttribute('data-tooltip'), e.clientX, e.clientY);
+    else hideTooltip();
+  });
+  document.addEventListener('mousemove', (e) => {
+    const target = e.target.closest('[data-tooltip]');
+    if (target) showTooltip(target.getAttribute('data-tooltip'), e.clientX, e.clientY);
+  });
+  document.addEventListener('touchstart', (e) => {
+    const target = e.target.closest('[data-tooltip]');
+    if (target && e.touches[0]) {
+      showTooltip(target.getAttribute('data-tooltip'), e.touches[0].clientX, e.touches[0].clientY);
+    } else {
+      hideTooltip();
+    }
+  }, { passive: true });
 }
 
 function fillChoices() {
@@ -52,20 +104,11 @@ function choosePair(source) {
   queueScenarioUpdate();
 }
 
-function escapeXml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
-}
-
-function chartTick(value) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(5).replace('-', '/');
-  return value;
-}
-
 function renderLineChart(container, labels, series, options = {}) {
   if (!container || !labels.length) return;
   const width = 900;
   const height = options.height || 300;
-  const pad = { left: 54, right: 16, top: 17, bottom: 37 };
+  const pad = { left: 58, right: 18, top: 20, bottom: 40 };
   const plotWidth = width - pad.left - pad.right;
   const plotHeight = height - pad.top - pad.bottom;
   const allValues = series.flatMap((line) => line.values.filter(Number.isFinite));
@@ -74,20 +117,25 @@ function renderLineChart(container, labels, series, options = {}) {
   const span = Math.max(1, ceiling - floor);
   const x = (index) => pad.left + (labels.length < 2 ? plotWidth / 2 : (index / (labels.length - 1)) * plotWidth);
   const y = (value) => pad.top + ((ceiling - value) / span) * plotHeight;
+  
   const grid = Array.from({ length: 5 }, (_, index) => {
     const value = ceiling - (span * index) / 4;
     const yy = pad.top + (plotHeight * index) / 4;
-    return `<g><line class="chart-grid" x1="${pad.left}" x2="${width - pad.right}" y1="${yy}" y2="${yy}"/><text class="chart-axis" x="${pad.left - 9}" y="${yy + 3}" text-anchor="end">${number(value, value < 10 ? 1 : 0)}</text></g>`;
+    return `<g><line class="chart-grid" x1="${pad.left}" x2="${width - pad.right}" y1="${yy}" y2="${yy}"/><text class="chart-axis" x="${pad.left - 10}" y="${yy + 4}" text-anchor="end">${number(value, value < 10 ? 1 : 0)}</text></g>`;
   }).join('');
+  
   const events = (options.events || []).map((event, index) => {
     const eventIndex = labels.indexOf(event.date);
     if (eventIndex < 0) return '';
     const xx = x(eventIndex);
     const labelX = Math.min(width - pad.right - 5, Math.max(pad.left + 5, xx + 6));
-    return `<g class="chart-event"><line x1="${xx}" x2="${xx}" y1="${pad.top}" y2="${height - pad.bottom}" stroke="${event.color || colors.orange}" stroke-dasharray="4 5"/><text class="chart-event-label" x="${labelX}" y="${pad.top + 11 + (index % 3) * 12}" fill="${event.color || colors.orange}">${escapeXml(event.label)}</text><title>${escapeXml(event.title || event.label)}</title></g>`;
+    const title = event.title || event.label;
+    return `<g class="chart-event" data-tooltip="${escapeXml(title)}"><line x1="${xx}" x2="${xx}" y1="${pad.top}" y2="${height - pad.bottom}" stroke="${event.color || colors.orange}" stroke-dasharray="4 5"/><text class="chart-event-label" x="${labelX}" y="${pad.top + 13 + (index % 3) * 14}" fill="${event.color || colors.orange}">${escapeXml(event.label)}</text></g>`;
   }).join('');
+  
   const tickIndexes = [...new Set([0, Math.round((labels.length - 1) / 4), Math.round((labels.length - 1) / 2), Math.round(3 * (labels.length - 1) / 4), labels.length - 1])];
-  const xTicks = tickIndexes.map((index) => `<text class="chart-axis" x="${x(index)}" y="${height - 10}" text-anchor="${index === 0 ? 'start' : index === labels.length - 1 ? 'end' : 'middle'}">${escapeXml(chartTick(labels[index]))}</text>`).join('');
+  const xTicks = tickIndexes.map((index) => `<text class="chart-axis" x="${x(index)}" y="${height - 12}" text-anchor="${index === 0 ? 'start' : index === labels.length - 1 ? 'end' : 'middle'}">${escapeXml(chartTick(labels[index]))}</text>`).join('');
+  
   const paths = series.map((line) => {
     let segments = [];
     let active = [];
@@ -99,11 +147,12 @@ function renderLineChart(container, labels, series, options = {}) {
     const paths = segments.map((path) => `<path class="chart-line" d="${path}" stroke="${line.color}" stroke-width="${line.width || 3}"/>`).join('');
     const points = line.values.map((value, index) => {
       if (!Number.isFinite(value)) return '';
-      const title = `${line.name}: ${labels[index]} · ${number(value, 1)} units`;
-      return `<circle class="chart-point" cx="${x(index).toFixed(1)}" cy="${y(value).toFixed(1)}" r="4" fill="${line.color}"><title>${escapeXml(title)}</title></circle>`;
+      const tooltip = `<b>${escapeXml(line.name)}</b><br>${labels[index]} · <b>${number(value, 1)}</b> units`;
+      return `<circle class="chart-point" cx="${x(index).toFixed(1)}" cy="${y(value).toFixed(1)}" r="4.5" fill="${line.color}" data-tooltip="${escapeXml(tooltip)}"></circle>`;
     }).join('');
     return paths + points;
   }).join('');
+  
   container.innerHTML = `<svg class="chart-svg${options.dark ? ' chart-svg-dark' : ''}" viewBox="0 0 ${width} ${height}" role="presentation" aria-hidden="true">${grid}${events}${xTicks}${paths}</svg>`;
   container.querySelectorAll('.chart-line').forEach((path) => {
     const length = path.getTotalLength();
@@ -131,7 +180,9 @@ function renderBars(container, rows, labelKey, valueKey) {
     track.append(fill);
     const value = document.createElement('span');
     value.className = 'bar-value';
-    value.innerHTML = `<strong>${number(item[valueKey])}</strong><small>−${number(max - item[valueKey])} vs #1</small>`;
+    value.innerHTML = `<strong>${number(item[valueKey])}</strong><small>−${number(max - item[valueKey])} vs leader</small>`;
+    const tooltipText = `<b>${escapeXml(item[labelKey])}</b><br>Total recorded: <b>${number(item[valueKey])}</b> units`;
+    row.setAttribute('data-tooltip', tooltipText);
     row.append(label, track, value);
     return row;
   }));
@@ -147,7 +198,8 @@ function renderShare(container, rows) {
   const rings = rows.map((row, index) => {
     const share = total ? row.units / total : 0;
     const length = share * circumference;
-    const ring = `<circle cx="96" cy="96" r="${radius}" fill="none" stroke="${palette[index % palette.length]}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}" transform="rotate(-90 96 96)"><title>${escapeXml(row.warehouse_id)} · ${number(row.units)} units · ${number(share * 100, 1)}%</title></circle>`;
+    const tooltip = `<b>${escapeXml(row.warehouse_id)}</b><br>${number(row.units)} units (<b>${number(share * 100, 1)}%</b>)`;
+    const ring = `<circle cx="96" cy="96" r="${radius}" fill="none" stroke="${palette[index % palette.length]}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}" transform="rotate(-90 96 96)" data-tooltip="${escapeXml(tooltip)}"></circle>`;
     offset += length;
     return ring;
   }).join('');
@@ -164,7 +216,8 @@ function renderHeatmap(container, columns, rows, rowLabel) {
   const body = rows.map((row) => `<span class="heatmap-row-label">${escapeXml(row[rowLabel])}</span>${row.units.map((value, index) => {
     const intensity = value / max;
     const delay = cellIndex++ * 18;
-    return `<span class="heatmap-cell${intensity > .58 ? ' is-bright' : ''}" style="--heat-intensity:${.08 + intensity * .84};--heat-delay:${delay}ms" title="${escapeXml(row[rowLabel])} · ${escapeXml(columns[index])} · ${number(value)} units">${number(value)}</span>`;
+    const tooltip = `<b>${escapeXml(row[rowLabel])} · ${escapeXml(columns[index])}</b><br>Sales: <b>${number(value)}</b> units`;
+    return `<span class="heatmap-cell${intensity > .58 ? ' is-bright' : ''}" style="--heat-intensity:${.08 + intensity * .84};--heat-delay:${delay}ms" data-tooltip="${escapeXml(tooltip)}">${number(value)}</span>`;
   }).join('')}`).join('');
   container.innerHTML = `<div class="heatmap-grid">${header}${body}</div><div class="heatmap-scale"><span>LOW</span><i></i><span>HIGH</span></div>`;
 }
@@ -183,7 +236,8 @@ function renderDistribution(container, values) {
   const columns = bins.map((count, index) => {
     const low = domainMin + (span * index) / binCount;
     const high = domainMin + (span * (index + 1)) / binCount;
-    return `<div class="distribution-bin" title="${number(low, 1)}–${number(high, 1)} units · ${count} days"><b>${count}</b><i style="--bin-height:${Math.max(3, count / peak * 72)}%"></i><span>${number(low, 0)}</span></div>`;
+    const tooltip = `<b>${number(low, 1)}–${number(high, 1)} units/day</b><br>Frequency: <b>${count}</b> days`;
+    return `<div class="distribution-bin" data-tooltip="${escapeXml(tooltip)}"><b>${count}</b><i style="--bin-height:${Math.max(4, count / peak * 72)}%"></i><span>${number(low, 0)}</span></div>`;
   }).join('');
   container.innerHTML = `<div class="distribution-bars">${columns}</div><div class="distribution-summary"><strong>${number(values.length)}</strong><span>days</span><strong>${number(min, 1)}–${number(max, 1)}</strong><span>units / day</span></div>`;
 }
@@ -230,7 +284,7 @@ async function refreshSelectedSeries() {
     renderLineChart($('#forecast-chart'), forecastDates, [
       { name: 'Recorded sales', values: actualValues, color: colors.cream, width: 2.5 },
       { name: 'Forecast', values: predictedValues, color: colors.orange, width: 3.5 },
-    ], { height: 345, events: [{ date: dates.at(-1), label: 'FORECAST START' }] });
+    ], { height: 345, events: [{ date: dates.at(-1), label: 'FORECAST START', title: 'Forecast origin date' }] });
     text('#forecast-meta', `Through ${forecast.trained_through} · ${forecast.lead_time_days}-day listed lead time · promotions excluded`);
     text('#forecast-through', `MODEL TRAINED THROUGH ${forecast.trained_through}`);
   } catch (error) {
@@ -240,6 +294,7 @@ async function refreshSelectedSeries() {
 }
 
 function renderScenario(result) {
+  lastScenarioResult = result;
   const normal = result.comparisons.normal_conditions;
   const disrupted = result.comparisons.selected_disruption;
   const response = result.comparisons.disruption_with_response;
@@ -251,7 +306,7 @@ function renderScenario(result) {
   ].filter((item) => item.result.summary.arrival_date).map((item) => ({
     date: item.result.summary.arrival_date,
     label: `${item.scenario.toUpperCase()} +${number(item.result.summary.received_units)}U`,
-    title: `${item.scenario} order arrives · ${number(item.result.summary.received_units)} units`,
+    title: `${item.scenario} order arrives: +${number(item.result.summary.received_units)} units on ${item.result.summary.arrival_date}`,
     color: item.color,
   }));
   renderLineChart($('#simulation-chart'), dates, [
@@ -262,6 +317,7 @@ function renderScenario(result) {
   text('#scenario-state', 'COMPARISON READY');
   text('#scenario-horizon', `${dates.length} DAYS`);
   text('#scenario-insight', describeScenario(disrupted.summary, response.summary));
+  renderLedgerTable(result);
   const makeMetric = (label, index, summary, variant) => {
     const card = document.createElement('div');
     card.className = `scenario-metric ${variant}`;
@@ -284,19 +340,79 @@ function renderScenario(result) {
   );
 }
 
+function renderLedgerTable(result) {
+  const tbody = $('#ledger-body');
+  if (!tbody) return;
+  const normal = result.comparisons.normal_conditions.daily;
+  const disrupt = result.comparisons.selected_disruption.daily;
+  const response = result.comparisons.disruption_with_response.daily;
+  tbody.replaceChildren(...disrupt.map((item, index) => {
+    const tr = document.createElement('tr');
+    const day = index + 1;
+    const normStock = normal[index]?.ending_stock_units ?? 0;
+    const disStock = item.ending_stock_units ?? 0;
+    const resStock = response[index]?.ending_stock_units ?? 0;
+    const unmet = item.unmet_demand_units ?? 0;
+    tr.innerHTML = `
+      <td>${day}</td>
+      <td>${escapeXml(chartTick(item.date))}</td>
+      <td>${number(item.forecast_demand_units, 1)}</td>
+      <td>${number(normStock, 1)}</td>
+      <td class="${disStock <= 0 ? 'is-shortage' : ''}">${number(disStock, 1)}</td>
+      <td>${number(resStock, 1)}</td>
+      <td class="${unmet > 0 ? 'is-shortage' : ''}">${unmet > 0 ? number(unmet, 1) : '—'}</td>
+    `;
+    return tr;
+  }));
+}
+
+function exportScenario() {
+  if (!lastScenarioResult) {
+    alert('Please enter starting assumptions to generate a comparison before exporting.');
+    return;
+  }
+  const jsonStr = JSON.stringify(lastScenarioResult, null, 2);
+  const blob = new Blob([jsonStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `resilio_scenario_${selectedSku}_${selectedWarehouse}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function toggleLedger() {
+  const ledger = $('#scenario-ledger');
+  const btn = $('#btn-toggle-ledger');
+  const icon = $('#ledger-toggle-icon');
+  if (!ledger || !btn) return;
+  const hidden = ledger.hidden;
+  ledger.hidden = !hidden;
+  btn.setAttribute('aria-expanded', String(hidden));
+  if (hidden) {
+    btn.querySelector('span').textContent = 'HIDE DAILY LEDGER';
+    if (icon) icon.textContent = '−';
+  } else {
+    btn.querySelector('span').textContent = 'SHOW DAILY LEDGER';
+    if (icon) icon.textContent = '+';
+  }
+}
+
 function describeScenario(disruption, response) {
   const shortageReduction = Math.max(0, disruption.shortage_days - response.shortage_days);
   const unmetReduction = Math.max(0, disruption.unmet_demand_units - response.unmet_demand_units);
   if (disruption.shortage_days === 0) {
-    return `No shortage is projected under the selected disruption. The response scenario ends with ${number(response.ending_stock_units, 1)} units.`;
+    return `No shortage is projected under the selected disruption. The response scenario ends with ${number(response.ending_stock_units, 1)} units in stock.`;
   }
   if (shortageReduction || unmetReduction > 0.05) {
     const changes = [];
     if (unmetReduction > 0.05) changes.push(`${number(unmetReduction, 1)} fewer units of unmet demand`);
     if (shortageReduction) changes.push(`${shortageReduction} fewer shortage days`);
-    return `The selected response reduces ${changes.join(' and ')} compared with the disruption alone.`;
+    return `The selected response prevents ${changes.join(' and ')} compared with the disruption alone.`;
   }
-  return 'The selected response does not change the projected shortage for these assumptions. Try adjusting prepared stock or delivery timing.';
+  return 'The selected response does not change the projected shortage for these assumptions. Try increasing safety stock or expediting delivery timing.';
 }
 
 function resetScenarioResults(message) {
@@ -338,11 +454,11 @@ function queueScenarioUpdate() {
   message.classList.remove('is-error');
   if (!form.checkValidity()) {
     resetScenarioResults('Complete the required starting stock and planned order fields to see the comparison.');
-    text('#sim-message', 'Enter your starting stock and order size to preview a scenario.');
+    text('#sim-message', 'Enter starting stock and order size to calculate the scenario.');
     return;
   }
   text('#scenario-state', 'UPDATING');
-  text('#scenario-insight', 'Recalculating the comparison with your latest assumptions…');
+  text('#scenario-insight', 'Recalculating comparison with your latest assumptions…');
   text('#sim-message', 'Updating as your assumptions change…');
   scenarioTimer = setTimeout(() => updateScenario(form, revision), 350);
 }
@@ -353,6 +469,8 @@ async function updateScenario(form, revision) {
   inputs.shipment_loss_fraction = Number(data.get('shipment_loss_percent')) / 100;
   inputs.sku_id = $('#sim-sku').value;
   inputs.warehouse_id = $('#sim-warehouse').value;
+  inputs.allow_backorders = $('#field-allow-backorders').checked;
+  
   const button = $('.submit-scenario');
   button.disabled = true;
   button.querySelector('span').textContent = 'UPDATING…';
@@ -362,10 +480,10 @@ async function updateScenario(form, revision) {
     const result = await ResilioAPI.simulate(inputs);
     if (revision !== scenarioRevision) return;
     renderScenario(result);
-    message.textContent = 'Comparison updated from your assumptions and the demand projection.';
+    message.textContent = 'Comparison updated from your assumptions and recursive demand projection.';
   } catch (error) {
     if (revision !== scenarioRevision) return;
-    resetScenarioResults('The comparison could not be updated. Check the assumptions and try again.');
+    resetScenarioResults('The comparison could not be updated. Check your assumptions and try again.');
     message.textContent = error.message;
     message.classList.add('is-error');
     text('#scenario-state', 'CHECK INPUTS');
@@ -382,6 +500,84 @@ function submitScenario(event) {
   clearTimeout(scenarioTimer);
   const revision = ++scenarioRevision;
   updateScenario(event.currentTarget, revision);
+}
+
+const PRESETS = {
+  port_congestion: {
+    demand_multiplier: 1.0,
+    delay_days: 5,
+    shipment_loss_percent: 0,
+    extra_stock_units: 0,
+    expedite_days: 3,
+  },
+  demand_surge: {
+    demand_multiplier: 1.5,
+    delay_days: 0,
+    shipment_loss_percent: 0,
+    extra_stock_units: 25,
+    expedite_days: 2,
+  },
+  cargo_loss: {
+    demand_multiplier: 1.05,
+    delay_days: 3,
+    shipment_loss_percent: 35,
+    extra_stock_units: 35,
+    expedite_days: 1,
+  },
+};
+
+function applyPreset(presetKey) {
+  const preset = PRESETS[presetKey];
+  if (!preset) return;
+  $$('.preset-btn').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.preset === presetKey));
+  $('#field-demand-multiplier').value = preset.demand_multiplier;
+  $('#demand-display').textContent = `${preset.demand_multiplier.toFixed(2)}×`;
+  $('#field-delay-days').value = preset.delay_days;
+  $('#field-loss-percent').value = preset.shipment_loss_percent;
+  $('#field-extra-stock').value = preset.extra_stock_units;
+  $('#field-expedite-days').value = preset.expedite_days;
+  
+  // If opening stock is not yet set, populate sensible starter values
+  if (!$('#field-opening-stock').value || !$('#field-order-units').value) {
+    applySuggestedStock();
+  } else {
+    queueScenarioUpdate();
+  }
+}
+
+async function applySuggestedStock() {
+  const btn = $('#btn-suggest-stock');
+  if (btn) btn.disabled = true;
+  try {
+    const data = await ResilioAPI.suggestedStock(selectedSku, selectedWarehouse);
+    $('#field-opening-stock').value = data.recommended_opening_stock;
+    $('#field-order-units').value = data.recommended_order_units;
+    text('#suggested-hint', `Calculated for ${selectedSku} at ${selectedWarehouse} (recent velocity: ${data.daily_mean_units} units/day, lead time: ${data.lead_time_days}d).`);
+    queueScenarioUpdate();
+  } catch (error) {
+    // Graceful fallback to reasonable defaults if offline
+    if (!$('#field-opening-stock').value) $('#field-opening-stock').value = 100;
+    if (!$('#field-order-units').value) $('#field-order-units').value = 120;
+    queueScenarioUpdate();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function updateEvaluationMetrics(metrics) {
+  if (!metrics) return;
+  if (metrics.tomorrow_mae) {
+    text('#eval-tomorrow', `${metrics.tomorrow_mae.ridge.toFixed(2)} Ridge`);
+    text('#eval-tomorrow-base', metrics.tomorrow_mae.baseline.toFixed(2));
+    const bar = $('#eval-tomorrow-bar');
+    if (bar) bar.style.width = `${Math.min(100, Math.round((metrics.tomorrow_mae.ridge / metrics.tomorrow_mae.baseline) * 100))}%`;
+  }
+  if (metrics.horizon14_mae) {
+    text('#eval-horizon', `${metrics.horizon14_mae.ridge.toFixed(2)} Ridge`);
+    text('#eval-horizon-base', metrics.horizon14_mae.baseline.toFixed(2));
+    const bar = $('#eval-horizon-bar');
+    if (bar) bar.style.width = `${Math.min(100, Math.round((metrics.horizon14_mae.ridge / metrics.horizon14_mae.baseline) * 100))}%`;
+  }
 }
 
 function setupNavigation() {
@@ -429,17 +625,39 @@ function setupReveals() {
 async function init() {
   setupNavigation();
   setupReveals();
+  setupTooltips();
+
   $('#simulation-form').addEventListener('submit', submitScenario);
   $('#simulation-form').addEventListener('input', queueScenarioUpdate);
   $('#simulation-form').addEventListener('change', queueScenarioUpdate);
+  
   $('#demand-display').textContent = `${Number($('[name="demand_multiplier"]').value).toFixed(2)}×`;
   $('[name="demand_multiplier"]').addEventListener('input', (event) => {
     $('#demand-display').textContent = `${Number(event.target.value).toFixed(2)}×`;
   });
+  
   $$('.sku-select, .warehouse-select').forEach((select) => select.addEventListener('change', () => choosePair(select)));
+  
+  // Preset scenario listeners
+  $$('.preset-btn').forEach((btn) => btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
+  
+  // Suggested stock listener
+  const suggestBtn = $('#btn-suggest-stock');
+  if (suggestBtn) suggestBtn.addEventListener('click', applySuggestedStock);
+
+  // Scenario ledger and export listeners
+  const exportBtn = $('#btn-export-scenario');
+  if (exportBtn) exportBtn.addEventListener('click', exportScenario);
+
+  const toggleLedgerBtn = $('#btn-toggle-ledger');
+  if (toggleLedgerBtn) toggleLedgerBtn.addEventListener('click', toggleLedger);
 
   try {
-    const [health, items, overview] = await Promise.all([ResilioAPI.health(), ResilioAPI.items(), ResilioAPI.overview()]);
+    const [health, items, overview] = await Promise.all([
+      ResilioAPI.health(),
+      ResilioAPI.items(),
+      ResilioAPI.overview(),
+    ]);
     catalog = items.items;
     if (!catalog.length) throw new Error('No SKU and warehouse pairs were found in the dataset.');
     selectedSku = catalog[0].sku_id;
@@ -447,7 +665,8 @@ async function init() {
     fillChoices();
     renderOverview(overview);
     setApiState(true, `MODEL ONLINE · DATA THROUGH ${health.data_through}`);
-    text('#sim-message', 'Enter your stock and order assumptions to compare scenarios.');
+    if (health.metrics) updateEvaluationMetrics(health.metrics);
+    text('#sim-message', 'Enter starting stock and order assumptions or click a scenario preset.');
     await refreshSelectedSeries();
   } catch (error) {
     setApiState(false, 'MODEL OFFLINE');

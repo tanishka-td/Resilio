@@ -11,7 +11,10 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from forecast_demand import build_training_matrix, compute_cyclical_calendar
+try:
+    from scripts.forecast_demand import build_training_matrix, compute_cyclical_calendar
+except ImportError:
+    from forecast_demand import build_training_matrix, compute_cyclical_calendar
 
 
 NUMERIC_FEATURE_COUNT = 11
@@ -19,7 +22,12 @@ NUMERIC_FEATURE_COUNT = 11
 
 def train_latest_model(frame: pd.DataFrame) -> tuple[Ridge, OneHotEncoder, StandardScaler, pd.Timestamp]:
     """Fit the Phase 2 model through the last date available in the CSV."""
-    series = frame.sort_values(["SKU_ID", "Warehouse_ID", "Date"]).reset_index(drop=True)
+    series = frame.copy()
+    if not pd.api.types.is_datetime64_any_dtype(series["Date"]):
+        series["Date"] = pd.to_datetime(series["Date"], errors="coerce")
+    if series["Date"].isna().any():
+        raise ValueError("Dataset contains invalid or unparseable dates.")
+    series = series.sort_values(["SKU_ID", "Warehouse_ID", "Date"]).reset_index(drop=True)
     last_date = pd.Timestamp(series["Date"].max())
     encoder = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
     encoder.fit(series[["SKU_ID", "Warehouse_ID"]])
@@ -80,12 +88,14 @@ def simulate(
     shipment_loss_fraction: float = 0.0,
     extra_stock_units: float = 0.0,
     expedite_days: int = 0,
+    allow_backorders: bool = False,
 ) -> dict:
     """Roll inventory forward one day at a time and return its daily trace."""
-    adjusted_delay = max(0, delivery_delay_days - expedite_days)
-    arrival_day = lead_time_days + adjusted_delay
+    nominal_arrival = lead_time_days + delivery_delay_days
+    arrival_day = max(1, nominal_arrival - expedite_days)
     delivered_units = order_units * (1.0 - shipment_loss_fraction)
     stock = opening_stock + extra_stock_units
+    backorders = 0.0
     shortage_days = 0
     unmet_units_total = 0.0
     first_shortage_date = None
@@ -95,13 +105,29 @@ def simulate(
         received = delivered_units if day == arrival_day else 0.0
         available = stock + received
         demand = float(item["forecast_units"]) * demand_multiplier
-        unmet = max(0.0, demand - available)
-        stock = max(0.0, available - demand)
-        if unmet > 0:
-            shortage_days += 1
-            unmet_units_total += unmet
-            if first_shortage_date is None:
-                first_shortage_date = str(item["date"])
+        if allow_backorders:
+            net = available - demand - backorders
+            if net < 0:
+                shortage_days += 1
+                unmet_today = -net
+                unmet_units_total += max(0.0, demand + backorders - available)
+                backorders = -net
+                stock = 0.0
+                if first_shortage_date is None:
+                    first_shortage_date = str(item["date"])
+            else:
+                stock = net
+                backorders = 0.0
+                unmet_today = 0.0
+            unmet = unmet_today
+        else:
+            unmet = max(0.0, demand - available)
+            stock = max(0.0, available - demand)
+            if unmet > 0:
+                shortage_days += 1
+                unmet_units_total += unmet
+                if first_shortage_date is None:
+                    first_shortage_date = str(item["date"])
         rows.append({
             "date": item["date"],
             "forecast_demand_units": demand,
@@ -149,6 +175,7 @@ def create_scenario_result(
     extra_stock: float = 0.0,
     expedite_days: int = 0,
     model_context: tuple[Ridge, OneHotEncoder, StandardScaler, pd.Timestamp] | None = None,
+    allow_backorders: bool = False,
 ) -> dict:
     """Build forecast, normal, disruption, and response results for a SKU pair."""
     if not 0 <= shipment_loss <= 1:
@@ -157,6 +184,12 @@ def create_scenario_result(
         raise ValueError("Stock, order, and multiplier values must be finite and nonnegative.")
     if delay_days < 0 or expedite_days < 0:
         raise ValueError("Delay and expedite days must be whole numbers that are zero or greater.")
+
+    if not pd.api.types.is_datetime64_any_dtype(frame["Date"]):
+        frame = frame.copy()
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+        if frame["Date"].isna().any():
+            raise ValueError("Dataset contains invalid or unparseable dates.")
 
     selected = frame[(frame["SKU_ID"] == sku) & (frame["Warehouse_ID"] == warehouse)]
     if selected.empty:
@@ -171,7 +204,12 @@ def create_scenario_result(
 
     model, encoder, scaler, last_date = model_context or train_latest_model(frame)
     forecast = forecast_selected_series(frame, sku, warehouse, model, encoder, scaler, last_date, horizon)
-    common = {"opening_stock": opening_stock, "order_units": order_units, "lead_time_days": lead_time}
+    common = {
+        "opening_stock": opening_stock,
+        "order_units": order_units,
+        "lead_time_days": lead_time,
+        "allow_backorders": allow_backorders,
+    }
     normal = simulate(forecast, **common)
     disruption = simulate(
         forecast, **common, demand_multiplier=demand_multiplier,

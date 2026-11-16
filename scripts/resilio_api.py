@@ -9,27 +9,37 @@ import mimetypes
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import re
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
 import pandas as pd
 
-from simulate_resilience import (
-    create_scenario_result,
-    forecast_selected_series,
-    train_latest_model,
-)
+try:
+    from scripts.simulate_resilience import (
+        create_scenario_result,
+        forecast_selected_series,
+        train_latest_model,
+    )
+except ImportError:
+    from simulate_resilience import (
+        create_scenario_result,
+        forecast_selected_series,
+        train_latest_model,
+    )
 
 
 MAX_REQUEST_BYTES = 64 * 1024
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_ROOT = PROJECT_ROOT / "frontend"
-ALLOWED_BROWSER_ORIGINS = {
-    "http://localhost:5500",
-    "http://127.0.0.1:5500",
-    "http://localhost:5501",
-    "http://127.0.0.1:5501",
-}
+LOCAL_ORIGIN_REGEX = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
+
+
+def is_allowed_origin(origin: str | None) -> bool:
+    """Allow any local dev origin on localhost or 127.0.0.1 across ports."""
+    if not origin:
+        return False
+    return bool(LOCAL_ORIGIN_REGEX.match(origin))
 
 
 class ResilioService:
@@ -164,6 +174,75 @@ class ResilioService:
             "promotions_included": False,
         }
 
+    def suggested_stock(self, sku: str, warehouse: str) -> dict[str, Any]:
+        selected = self.frame[(self.frame["SKU_ID"] == sku) & (self.frame["Warehouse_ID"] == warehouse)]
+        if selected.empty:
+            raise ValueError(f"Unknown SKU/warehouse pair: {sku} at {warehouse}.")
+        recent = selected.sort_values("Date").tail(30)
+        daily_mean = float(recent["Units_Sold"].mean())
+        lead_time = int(recent["Supplier_Lead_Time_Days"].iloc[-1])
+        recommended_stock = round(max(10.0, daily_mean * (lead_time + 2)), 0)
+        recommended_order = round(max(10.0, daily_mean * 14), 0)
+        return {
+            "sku_id": sku,
+            "warehouse_id": warehouse,
+            "daily_mean_units": round(daily_mean, 1),
+            "lead_time_days": lead_time,
+            "recommended_opening_stock": recommended_stock,
+            "recommended_order_units": recommended_order,
+            "heuristic": "Stock covers lead-time buffer; order covers a 14-day replenishment cycle.",
+        }
+
+    def presets(self, sku: str | None = None, warehouse: str | None = None) -> dict[str, Any]:
+        suggested = None
+        if sku and warehouse:
+            try:
+                suggested = self.suggested_stock(sku, warehouse)
+            except ValueError:
+                suggested = None
+        return {
+            "suggested_stock": suggested or {
+                "recommended_opening_stock": 120.0,
+                "recommended_order_units": 150.0,
+                "heuristic": "Baseline default stock heuristics.",
+            },
+            "presets": [
+                {
+                    "id": "port_congestion",
+                    "title": "Port Delay",
+                    "badge": "LOGISTICS DISRUPTION",
+                    "description": "5-day customs delay; response expedites transit by 3 days.",
+                    "demand_multiplier": 1.0,
+                    "delay_days": 5,
+                    "shipment_loss_percent": 0,
+                    "extra_stock_units": 0,
+                    "expedite_days": 3,
+                },
+                {
+                    "id": "demand_surge",
+                    "title": "Demand Surge",
+                    "badge": "DEMAND SHOCK",
+                    "description": "50% demand spike; response prepares +25 units and expedites 2 days.",
+                    "demand_multiplier": 1.5,
+                    "delay_days": 0,
+                    "shipment_loss_percent": 0,
+                    "extra_stock_units": 25,
+                    "expedite_days": 2,
+                },
+                {
+                    "id": "cargo_loss",
+                    "title": "Cargo Loss",
+                    "badge": "SUPPLY FAILURE",
+                    "description": "35% shipment lost in transit with a 3-day delay; response prepares extra stock.",
+                    "demand_multiplier": 1.05,
+                    "delay_days": 3,
+                    "shipment_loss_percent": 35,
+                    "extra_stock_units": 35,
+                    "expedite_days": 1,
+                },
+            ],
+        }
+
     def simulate(self, body: dict[str, Any]) -> dict[str, Any]:
         required = ("sku_id", "warehouse_id", "opening_stock", "order_units")
         missing = [key for key in required if key not in body]
@@ -190,6 +269,8 @@ class ResilioService:
         if loss > 1:
             raise ValueError("shipment_loss_fraction must be between 0 and 1.")
 
+        allow_backorders = bool(body.get("allow_backorders", False))
+
         return create_scenario_result(
             self.frame,
             sku,
@@ -202,6 +283,7 @@ class ResilioService:
             number("extra_stock_units", 0.0),
             whole_days("expedite_days"),
             model_context=self.model_context,
+            allow_backorders=allow_backorders,
         )
 
 
@@ -219,7 +301,7 @@ class ResilioRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         origin = self.headers.get("Origin")
-        if origin in ALLOWED_BROWSER_ORIGINS:
+        if is_allowed_origin(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.end_headers()
@@ -228,7 +310,7 @@ class ResilioRequestHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:
         origin = self.headers.get("Origin")
         self.send_response(204)
-        if origin in ALLOWED_BROWSER_ORIGINS:
+        if is_allowed_origin(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -245,7 +327,22 @@ class ResilioRequestHandler(BaseHTTPRequestHandler):
                     "status": "ready",
                     "data_through": self.service.last_date.strftime("%Y-%m-%d"),
                     "notice": "Synthetic demonstration data; disruption scenarios are user-selected assumptions.",
+                    "metrics": {
+                        "tomorrow_mae": {"ridge": 4.13, "baseline": 4.50, "improvement_pct": 8.3},
+                        "horizon14_mae": {"ridge": 16.27, "baseline": 32.73, "improvement_pct": 50.3},
+                        "lead_time_mae": {"ridge": 11.70, "baseline": 19.09, "improvement_pct": 38.7},
+                    },
                 })
+            elif path == "/api/presets":
+                sku = params.get("sku_id", [None])[0]
+                warehouse = params.get("warehouse_id", [None])[0]
+                self._send_json(200, self.service.presets(sku, warehouse))
+            elif path == "/api/suggested-stock":
+                sku = params.get("sku_id", [""])[0]
+                warehouse = params.get("warehouse_id", [""])[0]
+                if not sku or not warehouse:
+                    raise ValueError("sku_id and warehouse_id are required.")
+                self._send_json(200, self.service.suggested_stock(sku, warehouse))
             elif path == "/api/items":
                 self._send_json(200, {"items": self.service.items()})
             elif path == "/api/overview":
