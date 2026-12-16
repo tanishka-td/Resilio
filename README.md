@@ -1,5 +1,7 @@
 # Resilio
 
+[![Tests](https://github.com/tanishka-td/Resilio/actions/workflows/tests.yml/badge.svg)](https://github.com/tanishka-td/Resilio/actions/workflows/tests.yml)
+
 ### Ready for what shifts.
 
 [Open the live demo](https://resilio-peha.onrender.com)
