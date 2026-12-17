@@ -4,7 +4,7 @@
 
 ### Ready for what shifts.
 
-[Open the live demo]((https://tanishka-td.github.io/Resilio/))
+[Open the live demo](https://tanishka-td.github.io/Resilio/)
 
 Resilio is a small interactive project about supply chains and the choices people make when plans change. It brings demand signals, a short forecast, and inventory what-ifs into one visual dashboard.
 
