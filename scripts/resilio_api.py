@@ -57,6 +57,18 @@ class ResilioService:
         self.model_context = train_latest_model(self.frame)
         self.last_date = self.model_context[3]
 
+    def health(self) -> dict[str, Any]:
+        return {
+            "status": "ready",
+            "data_through": self.last_date.strftime("%Y-%m-%d"),
+            "notice": "Synthetic demonstration data; disruption scenarios are user-selected assumptions.",
+            "metrics": {
+                "tomorrow_mae": {"ridge": 4.13, "baseline": 4.50, "improvement_pct": 8.3},
+                "horizon14_mae": {"ridge": 16.27, "baseline": 32.73, "improvement_pct": 50.3},
+                "lead_time_mae": {"ridge": 11.70, "baseline": 19.09, "improvement_pct": 38.7},
+            },
+        }
+
     def items(self) -> list[dict[str, Any]]:
         pairs = self.frame[["SKU_ID", "Warehouse_ID", "Supplier_Lead_Time_Days"]].drop_duplicates()
         return [
@@ -323,16 +335,7 @@ class ResilioRequestHandler(BaseHTTPRequestHandler):
         params = parse_qs(request.query)
         try:
             if path == "/api/health":
-                self._send_json(200, {
-                    "status": "ready",
-                    "data_through": self.service.last_date.strftime("%Y-%m-%d"),
-                    "notice": "Synthetic demonstration data; disruption scenarios are user-selected assumptions.",
-                    "metrics": {
-                        "tomorrow_mae": {"ridge": 4.13, "baseline": 4.50, "improvement_pct": 8.3},
-                        "horizon14_mae": {"ridge": 16.27, "baseline": 32.73, "improvement_pct": 50.3},
-                        "lead_time_mae": {"ridge": 11.70, "baseline": 19.09, "improvement_pct": 38.7},
-                    },
-                })
+                self._send_json(200, self.service.health())
             elif path == "/api/presets":
                 sku = params.get("sku_id", [None])[0]
                 warehouse = params.get("warehouse_id", [None])[0]
