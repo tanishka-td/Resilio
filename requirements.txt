@@ -1,4 +1,4 @@
-pandas
-tabulate
-scikit-learn
-pytest
+pandas==2.3.3
+tabulate==0.10.0
+scikit-learn==1.7.2
+pytest==9.2.0

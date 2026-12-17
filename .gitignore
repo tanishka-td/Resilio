@@ -21,3 +21,6 @@ outputs/resilience_scenarios.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Generated GitHub Pages site
+/_site/

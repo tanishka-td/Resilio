@@ -28,7 +28,18 @@ Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). The demo data is inclu
 
 ## How it’s built
 
-The dashboard uses HTML, CSS, and JavaScript. Python serves the site and API, prepares the data with Pandas and NumPy, and uses scikit-learn for the Ridge regression forecast and supporting preprocessing.
+The dashboard uses HTML, CSS, and JavaScript. Python prepares the data with Pandas and NumPy and fits the Ridge regression model with scikit-learn. The local server serves the dashboard and its Python API.
+
+For GitHub Pages, the build exports the fitted model and selected demo data as JSON. The dashboard uses those files to forecast and simulate in the browser without a Python server. Both modes use the same interface and checked-in synthetic demo dataset.
+
+To preview the Pages build locally, run these commands and open [http://127.0.0.1:8001](http://127.0.0.1:8001). Use a new output directory for each build.
+
+```powershell
+python -m scripts.build_pages --output _site
+python -m http.server 8001 --directory _site
+```
+
+Pull requests build and test the Pages site. After switching the repo's **Settings → Pages → Source** to **GitHub Actions**, a push to `main` runs the deployment. The workflow can also be run manually on `main`.
 
 ## A note about the results
 
